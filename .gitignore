@@ -1,0 +1,132 @@
+# ---------------------------------------------------------------------------
+# .gitignore — MapPeek (Slay the Spire 2 / .NET 9 C# mod)
+# ---------------------------------------------------------------------------
+
+# ---- Build output -----------------------------------------------------------
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ll]og/
+[Ll]ogs/
+artifacts/
+publish/
+*.dll
+*.exe
+*.pdb
+*.mdb
+*.lib
+*.exp
+*.ilk
+*.obj
+*.o
+*.a
+*.so
+*.dylib
+*.nupkg
+*.snupkg
+*.runtimeconfig.json
+*.deps.json
+*.nuget.g.props
+*.nuget.g.targets
+
+# ---- IDE / editor -----------------------------------------------------------
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+*.sln.iml
+*.VC.db
+*.VC.opendb
+*.csproj.user
+*.csproj.dtbcache.json
+.vsconfig
+
+# ---- Test / coverage --------------------------------------------------------
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+coverage*.info
+TestResults/
+BenchmarkDotNet.Artifacts/
+
+# ---- NuGet ------------------------------------------------------------------
+packages/
+*.nupkg
+.nuget/
+project.lock.json
+project.fragment.lock.json
+*.nuget.cache
+
+# ---- OS / temporary ---------------------------------------------------------
+*.log
+*.bak
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+._*
+*.orig
+*.rej
+
+# ---- Python (tooling / scripts) ---------------------------------------------
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Secrets & credentials --------------------------------------------------
+.env
+.env.*
+!.env.example
+*.key
+*.token
+*.pfx
+*.p12
+*.pem
+*.cer
+*.crt
+*.der
+*.snk
+secrets.json
+*secrets.json
+appsettings.*.local.json
+appsettings.*.Development.json
+*credential*.json
+*secret*.json
+*.secret
+
+# ---- STS2 modding / local-only artifacts ------------------------------------
+mod_id.txt
+ModUploader/
+_local_mods_backup/
+
+# ---- Misc -------------------------------------------------------------------
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz

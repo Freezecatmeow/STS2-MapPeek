@@ -1,0 +1,12 @@
+{
+  "id": "MapPeek",
+  "name": "MapPeek 地图透视",
+  "author": "MapPeek Dev",
+  "description": "纯本地只读地图透视：提前查看未探索节点的怪物组与问号事件内容，完全兼容原版联机。",
+  "version": "1.0.0",
+  "min_game_version": "0.114.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}
