@@ -1,6 +1,7 @@
 using System.Text;
 using Godot;
 using HarmonyLib;
+using MapPeek.Config;
 using MapPeek.Core;
 using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Logging;
@@ -35,10 +36,53 @@ public static class MapOverlayManager
 
     private static BadgeDisplayMode _displayMode = BadgeDisplayMode.AllReachable;
     private static bool _queuePanelExpanded;
+    private static BadgeDisplayMode _lastConfigBadgeMode = BadgeDisplayMode.AllReachable;
+    private static bool _lastConfigQueueExpanded;
+    private static bool _configSubscribed;
     private static MapPeekSnapshot? _cachedSnapshot;
     private static NMapScreen? _activeScreen;
+    private static NMapPoint? _focusedMapPoint;
 
     public static BadgeDisplayMode DisplayMode => _displayMode;
+    public static bool IsQueuePanelExpanded => _queuePanelExpanded;
+
+    public static void InitializeFromConfig()
+    {
+        MapPeekConfig cfg = MapPeekConfigManager.Current;
+        _displayMode = cfg.DefaultBadgeMode;
+        _queuePanelExpanded = cfg.DefaultQueuePanelExpanded;
+        _lastConfigBadgeMode = cfg.DefaultBadgeMode;
+        _lastConfigQueueExpanded = cfg.DefaultQueuePanelExpanded;
+
+        if (!_configSubscribed)
+        {
+            MapPeekConfigManager.ConfigChanged += OnConfigChanged;
+            _configSubscribed = true;
+        }
+    }
+
+    private static void OnConfigChanged(bool invalidateSnapshot)
+    {
+        MapPeekConfig cfg = MapPeekConfigManager.Current;
+
+        if (cfg.DefaultBadgeMode != _lastConfigBadgeMode)
+        {
+            _displayMode = cfg.DefaultBadgeMode;
+            _lastConfigBadgeMode = cfg.DefaultBadgeMode;
+        }
+
+        if (cfg.DefaultQueuePanelExpanded != _lastConfigQueueExpanded)
+        {
+            _queuePanelExpanded = cfg.DefaultQueuePanelExpanded;
+            _lastConfigQueueExpanded = cfg.DefaultQueuePanelExpanded;
+        }
+
+        if (invalidateSnapshot)
+            _cachedSnapshot = null;
+
+        if (_activeScreen != null && GodotObject.IsInstanceValid(_activeScreen))
+            RefreshScreen(_activeScreen, invalidateSnapshot);
+    }
 
     public static void InvalidateCache()
     {
@@ -72,17 +116,49 @@ public static class MapOverlayManager
         if (invalidateCache)
             _cachedSnapshot = null;
 
+        MapPeekConfig cfg = MapPeekConfigManager.Current;
+        if (!cfg.Enabled)
+        {
+            HideAllOverlayElements(screen);
+            return;
+        }
+
         var runState = RunStateField?.GetValue(screen) as RunState;
         MapPeekSnapshot? snapshot = EnsureSnapshot(runState);
         if (snapshot == null)
             return;
 
-        RefreshPointBadges(screen, snapshot);
-        EnsureAndUpdateHud(screen, snapshot);
+        RefreshPointBadges(screen, snapshot, cfg);
+        EnsureAndUpdateHud(screen, snapshot, cfg);
+    }
+
+    private static void HideAllOverlayElements(NMapScreen screen)
+    {
+        _focusedMapPoint = null;
+        NHoverTipSet.Clear();
+        HideAllPointBadges(screen);
+
+        var hud = screen.GetNodeOrNull<Control>(HudNodeName);
+        if (hud != null && GodotObject.IsInstanceValid(hud))
+            hud.Visible = false;
+    }
+
+    private static void HideAllPointBadges(NMapScreen screen)
+    {
+        foreach (NMapPoint node in EnumerateAllMapPointNodes(screen))
+        {
+            if (!GodotObject.IsInstanceValid(node))
+                continue;
+
+            var existing = node.GetNodeOrNull<PanelContainer>(BadgeNodeName);
+            if (existing != null && GodotObject.IsInstanceValid(existing))
+                existing.Visible = false;
+        }
     }
 
     public static void OnMapClosed(NMapScreen? screen)
     {
+        _focusedMapPoint = null;
         NHoverTipSet.Clear();
         if (screen != null && GodotObject.IsInstanceValid(screen))
         {
@@ -94,6 +170,7 @@ public static class MapOverlayManager
 
     public static void OnMapCleanedUp(NMapScreen? screen)
     {
+        _focusedMapPoint = null;
         _cachedSnapshot = null;
         if (_activeScreen == screen)
             _activeScreen = null;
@@ -105,7 +182,19 @@ public static class MapOverlayManager
         if (!GodotObject.IsInstanceValid(mapPoint))
             return;
 
+        MapPeekConfig cfg = MapPeekConfigManager.Current;
+        if (!cfg.Enabled)
+            return;
+
+        // Visited nodes display the game's own history hover tip; hide badges so they don't occlude it.
         if (mapPoint.State == MapPointState.Traveled)
+        {
+            if (cfg.HideBadgesOnNodeHover)
+                BeginInspectingPoint(mapPoint);
+            return;
+        }
+
+        if (!cfg.ShowHoverTip)
             return;
 
         RunState? runState = PointRunStateField?.GetValue(mapPoint) as RunState;
@@ -116,26 +205,107 @@ public static class MapOverlayManager
         if (snapshot == null || !snapshot.Nodes.TryGetValue(mapPoint.Point.coord, out NodePreview? preview))
             return;
 
-        var tips = HoverTipBuilder.BuildForNode(preview, snapshot.ActIndex, snapshot.IsMultiplayer);
+        if (!preview.IsReachable && !cfg.ShowUnreachableHoverTip)
+            return;
+
+        var tips = HoverTipBuilder.BuildForNode(preview, snapshot.ActIndex, snapshot.IsMultiplayer, cfg);
         NHoverTipSet.CreateAndShow(mapPoint, tips, HoverTip.GetHoverTipAlignment(mapPoint, 0.5f));
+
+        if (cfg.HideBadgesOnNodeHover)
+            BeginInspectingPoint(mapPoint);
+    }
+
+    public static void OnPointUnfocused(NMapPoint? mapPoint)
+    {
+        if (mapPoint != null && GodotObject.IsInstanceValid(mapPoint) && mapPoint.State != MapPointState.Traveled)
+            NHoverTipSet.Remove(mapPoint);
+
+        EndInspectingPoint(mapPoint);
+    }
+
+    public static void OnHoverTipCleared(Control? owner)
+    {
+        if (owner == null || owner == _focusedMapPoint)
+            EndInspectingPoint(_focusedMapPoint);
+    }
+
+    private static void BeginInspectingPoint(NMapPoint mapPoint)
+    {
+        _focusedMapPoint = mapPoint;
+        if (_activeScreen != null && GodotObject.IsInstanceValid(_activeScreen))
+            HideAllPointBadges(_activeScreen);
+    }
+
+    private static void EndInspectingPoint(NMapPoint? mapPoint)
+    {
+        if (_focusedMapPoint == null)
+            return;
+
+        if (mapPoint != null && _focusedMapPoint != mapPoint && GodotObject.IsInstanceValid(_focusedMapPoint))
+            return;
+
+        _focusedMapPoint = null;
+        if (_activeScreen != null && GodotObject.IsInstanceValid(_activeScreen) && _activeScreen.IsOpen)
+        {
+            MapPeekConfig cfg = MapPeekConfigManager.Current;
+            if (!cfg.Enabled)
+                return;
+
+            var runState = RunStateField?.GetValue(_activeScreen) as RunState;
+            MapPeekSnapshot? snapshot = EnsureSnapshot(runState);
+            if (snapshot != null)
+                RefreshPointBadges(_activeScreen, snapshot, cfg);
+        }
     }
 
     public static void CycleDisplayMode()
     {
-        _displayMode = (BadgeDisplayMode)(((int)_displayMode + 1) % 3);
+        MapPeekConfig cfg = MapPeekConfigManager.Current;
+        if (!cfg.Enabled)
+            return;
+
+        BadgeDisplayMode nextMode = (BadgeDisplayMode)(((int)_displayMode + 1) % 3);
+        _displayMode = nextMode;
+
+        if (cfg.RememberRuntimeToggleChanges)
+        {
+            _lastConfigBadgeMode = nextMode;
+            MapPeekConfigManager.Modify(c => c.DefaultBadgeMode = nextMode, invalidateSnapshot: false, saveImmediately: true);
+            return;
+        }
+
         if (_activeScreen != null && GodotObject.IsInstanceValid(_activeScreen))
             RefreshScreen(_activeScreen, invalidateCache: false);
     }
 
     public static void ToggleQueuePanel()
     {
-        _queuePanelExpanded = !_queuePanelExpanded;
+        MapPeekConfig cfg = MapPeekConfigManager.Current;
+        if (!cfg.Enabled)
+            return;
+
+        bool nextExpanded = !_queuePanelExpanded;
+        _queuePanelExpanded = nextExpanded;
+
+        if (cfg.RememberRuntimeToggleChanges)
+        {
+            _lastConfigQueueExpanded = nextExpanded;
+            MapPeekConfigManager.Modify(c => c.DefaultQueuePanelExpanded = nextExpanded, invalidateSnapshot: false, saveImmediately: true);
+            return;
+        }
+
         if (_activeScreen != null && GodotObject.IsInstanceValid(_activeScreen))
             RefreshScreen(_activeScreen, invalidateCache: false);
     }
 
-    private static void RefreshPointBadges(NMapScreen screen, MapPeekSnapshot snapshot)
+    private static void RefreshPointBadges(NMapScreen screen, MapPeekSnapshot snapshot, MapPeekConfig cfg)
     {
+        if (cfg.HideBadgesOnNodeHover && _focusedMapPoint != null && GodotObject.IsInstanceValid(_focusedMapPoint))
+        {
+            HideAllPointBadges(screen);
+            return;
+        }
+
         foreach (NMapPoint node in EnumerateAllMapPointNodes(screen))
         {
             if (!GodotObject.IsInstanceValid(node))
@@ -145,6 +315,7 @@ public static class MapOverlayManager
 
             if (_displayMode == BadgeDisplayMode.HoverOnly
                 || !snapshot.Nodes.TryGetValue(node.Point.coord, out NodePreview? preview)
+                || !cfg.ShouldShowBadgeFor(preview.PointType)
                 || string.IsNullOrEmpty(preview.CompactBadgeText)
                 || (_displayMode == BadgeDisplayMode.NextStepOnly && !preview.IsDirectlyReachable))
             {
@@ -159,9 +330,16 @@ public static class MapOverlayManager
 
             var label = badge.GetNodeOrNull<Label>("BadgeLabel");
             if (label != null)
+            {
                 label.Text = preview.CompactBadgeText;
+                label.AddThemeFontSizeOverride("font_size", cfg.BadgeFontSize);
+            }
 
-            ApplyBadgeStyle(badge, preview.BadgeCategory, preview.IsDirectlyReachable);
+            float minWidth = Math.Max(76f, cfg.BadgeFontSize * 8.4f);
+            badge.CustomMinimumSize = new Vector2(minWidth, 0f);
+            badge.Position = new Vector2(-minWidth * 0.5f, 22f);
+
+            ApplyBadgeStyle(badge, preview.BadgeCategory, preview.IsDirectlyReachable, cfg.BadgeOpacityPercent);
             badge.Visible = true;
         }
     }
@@ -192,7 +370,7 @@ public static class MapOverlayManager
         {
             Name = BadgeNodeName,
             MouseFilter = Control.MouseFilterEnum.Ignore,
-            ZIndex = 10,
+            ZIndex = 2,
             TopLevel = false
         };
 
@@ -220,7 +398,7 @@ public static class MapOverlayManager
         return panel;
     }
 
-    private static void ApplyBadgeStyle(PanelContainer badge, string category, bool isDirectlyReachable)
+    private static void ApplyBadgeStyle(PanelContainer badge, string category, bool isDirectlyReachable, int opacityPercent)
     {
         (Color border, Color textColor) = category switch
         {
@@ -235,11 +413,16 @@ public static class MapOverlayManager
             _ => (new Color(0.72f, 0.76f, 0.82f, 0.82f), new Color(0.94f, 0.96f, 0.98f))
         };
 
+        float baseAlpha = Math.Clamp(opacityPercent / 100f, 0.30f, 1.0f);
+        float bgAlpha = isDirectlyReachable
+            ? Math.Min(1.0f, baseAlpha + 0.08f)
+            : Math.Max(0.25f, baseAlpha - 0.07f);
+
         var style = new StyleBoxFlat
         {
             BgColor = isDirectlyReachable
-                ? new Color(0.06f, 0.08f, 0.13f, 0.90f)
-                : new Color(0.05f, 0.06f, 0.10f, 0.76f),
+                ? new Color(0.06f, 0.08f, 0.13f, bgAlpha)
+                : new Color(0.05f, 0.06f, 0.10f, bgAlpha),
             BorderColor = border,
             BorderWidthLeft = isDirectlyReachable ? 2 : 1,
             BorderWidthRight = isDirectlyReachable ? 2 : 1,
@@ -260,7 +443,7 @@ public static class MapOverlayManager
         label?.AddThemeColorOverride("font_color", textColor);
     }
 
-    private static void EnsureAndUpdateHud(NMapScreen screen, MapPeekSnapshot snapshot)
+    private static void EnsureAndUpdateHud(NMapScreen screen, MapPeekSnapshot snapshot, MapPeekConfig cfg)
     {
         var hudRoot = screen.GetNodeOrNull<VBoxContainer>(HudNodeName);
         if (hudRoot == null || !GodotObject.IsInstanceValid(hudRoot))
@@ -268,22 +451,29 @@ public static class MapOverlayManager
             hudRoot = CreateHudRoot(screen);
         }
 
-        hudRoot.Visible = screen.IsOpen;
+        var toolbar = hudRoot.GetNodeOrNull<Control>("Toolbar");
+        if (toolbar != null)
+            toolbar.Visible = cfg.ShowToolbar;
+
+        hudRoot.Visible = screen.IsOpen && (cfg.ShowToolbar || _queuePanelExpanded);
+
+        string modeKeySuffix = HotkeyMatcher.FormatButtonSuffix(cfg.EnableHotkeys, cfg.CycleModeHotkey);
+        string queueKeySuffix = HotkeyMatcher.FormatButtonSuffix(cfg.EnableHotkeys, cfg.ToggleQueuePanelHotkey);
 
         var modeBtn = hudRoot.GetNodeOrNull<Button>("Toolbar/ModeButton");
         if (modeBtn != null)
         {
             modeBtn.Text = _displayMode switch
             {
-                BadgeDisplayMode.AllReachable => "透视: 全图 [F8]",
-                BadgeDisplayMode.NextStepOnly => "透视: 下一步 [F8]",
-                _ => "透视: 仅悬停 [F8]"
+                BadgeDisplayMode.AllReachable => $"透视: 全图{modeKeySuffix}",
+                BadgeDisplayMode.NextStepOnly => $"透视: 下一步{modeKeySuffix}",
+                _ => $"透视: 仅悬停{modeKeySuffix}"
             };
         }
 
         var queueBtn = hudRoot.GetNodeOrNull<Button>("Toolbar/QueueButton");
         if (queueBtn != null)
-            queueBtn.Text = _queuePanelExpanded ? "收起队列 [F9]" : "本幕队列 [F9]";
+            queueBtn.Text = _queuePanelExpanded ? $"收起队列{queueKeySuffix}" : $"本幕队列{queueKeySuffix}";
 
         var queuePanel = hudRoot.GetNodeOrNull<PanelContainer>("QueuePanel");
         if (queuePanel != null)

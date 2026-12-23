@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using MapPeek.Config;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Helpers;
@@ -77,10 +78,13 @@ public static class MapPeekPredictor
         public NodeAccum(MapPoint point) => Point = point;
     }
 
-    public static MapPeekSnapshot? BuildSnapshot(RunState? runState)
+    public static MapPeekSnapshot? BuildSnapshot(RunState? runState, MapPeekConfig? config = null)
     {
         if (runState == null)
             return null;
+
+        MapPeekConfig cfg = config ?? MapPeekConfigManager.Current;
+        cfg.Sanitize();
 
         try
         {
@@ -193,7 +197,7 @@ public static class MapPeekPredictor
                 bool isVisited = visitedSet.Contains(kv.Key);
                 bool isReachable = !isVisited && acc.MinStepsAhead < int.MaxValue;
                 var outcomes = acc.Outcomes.Values.ToList();
-                (string badgeText, string badgeCategory) = BuildCompactBadge(acc.Point.PointType, isVisited, isReachable, outcomes);
+                (string badgeText, string badgeCategory) = BuildCompactBadge(acc.Point.PointType, isVisited, isReachable, outcomes, cfg.BadgeMaxChars);
 
                 nodePreviews[kv.Key] = new NodePreview(
                     kv.Key,
@@ -207,7 +211,7 @@ public static class MapPeekPredictor
                     badgeCategory);
             }
 
-            ActQueueSummary queueSummary = BuildQueueSummary(runState, liveRooms, initialState);
+            ActQueueSummary queueSummary = BuildQueueSummary(runState, liveRooms, initialState, cfg);
 
             return new MapPeekSnapshot(
                 runState.CurrentActIndex,
@@ -794,12 +798,12 @@ public static class MapPeekPredictor
         return eventModel.IsShared ? $"{baseType}·共享" : $"{baseType}·独立";
     }
 
-    private static ActQueueSummary BuildQueueSummary(RunState runState, RoomSet liveRooms, SimState initialState)
+    private static ActQueueSummary BuildQueueSummary(RunState runState, RoomSet liveRooms, SimState initialState, MapPeekConfig cfg)
     {
         var upcomingNormals = new List<EncounterPreview>();
         if (liveRooms.normalEncounters.Count > 0)
         {
-            int count = Math.Min(8, liveRooms.normalEncounters.Count);
+            int count = Math.Min(cfg.QueueNormalCount, liveRooms.normalEncounters.Count);
             for (int i = 0; i < count; i++)
             {
                 int idx = (initialState.NormalIndex + i) % liveRooms.normalEncounters.Count;
@@ -815,7 +819,7 @@ public static class MapPeekPredictor
         var upcomingElites = new List<EncounterPreview>();
         if (liveRooms.eliteEncounters.Count > 0)
         {
-            int count = Math.Min(5, liveRooms.eliteEncounters.Count);
+            int count = Math.Min(cfg.QueueEliteCount, liveRooms.eliteEncounters.Count);
             for (int i = 0; i < count; i++)
             {
                 int idx = (initialState.EliteIndex + i) % liveRooms.eliteEncounters.Count;
@@ -830,7 +834,7 @@ public static class MapPeekPredictor
 
         var upcomingUnknowns = new List<NodeOutcome>();
         SimState cur = initialState;
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < cfg.QueueUnknownCount; i++)
         {
             (NodeOutcome? outcome, SimState next) = SimulateUnknownNode(
                 null,
@@ -878,7 +882,8 @@ public static class MapPeekPredictor
         MapPointType pointType,
         bool isVisited,
         bool isReachable,
-        IReadOnlyList<NodeOutcome> outcomes)
+        IReadOnlyList<NodeOutcome> outcomes,
+        int maxChars)
     {
         if (isVisited || !isReachable || outcomes.Count == 0)
             return (string.Empty, string.Empty);
@@ -891,10 +896,10 @@ public static class MapPeekPredictor
             NodeOutcome o = outcomes[0];
             return o.ResolvedRoomType switch
             {
-                RoomType.Monster => (ShortenBadge(FormatMonsterBadge(o.Encounter)), pointType == MapPointType.Unknown ? "unknown_combat" : "monster"),
-                RoomType.Elite => (ShortenBadge(FormatMonsterBadge(o.Encounter)), pointType == MapPointType.Unknown ? "unknown_elite" : "elite"),
-                RoomType.Boss => (ShortenBadge(o.Encounter?.Title ?? "Boss"), "boss"),
-                RoomType.Event => (ShortenBadge(o.Event?.Title ?? "事件"), o.Event?.CombatEncounter != null ? "unknown_combat" : "unknown_event"),
+                RoomType.Monster => (ShortenBadge(FormatMonsterBadge(o.Encounter), maxChars), pointType == MapPointType.Unknown ? "unknown_combat" : "monster"),
+                RoomType.Elite => (ShortenBadge(FormatMonsterBadge(o.Encounter), maxChars), pointType == MapPointType.Unknown ? "unknown_elite" : "elite"),
+                RoomType.Boss => (ShortenBadge(o.Encounter?.Title ?? "Boss", maxChars), "boss"),
+                RoomType.Event => (ShortenBadge(o.Event?.Title ?? "事件", maxChars), o.Event?.CombatEncounter != null ? "unknown_combat" : "unknown_event"),
                 RoomType.Shop => ("商店", "unknown_shop"),
                 RoomType.Treasure => ("宝箱", "unknown_treasure"),
                 _ => (o.ResolvedRoomType.ToString(), "multi")
@@ -913,7 +918,8 @@ public static class MapPeekPredictor
         string firstLabel = outcomes[0].Encounter != null
             ? FormatMonsterBadge(outcomes[0].Encounter)
             : outcomes[0].ResolvedRoomType.ToString();
-        return ($"{ShortenBadge(firstLabel, 6)}等{outcomes.Count}", "multi");
+        int prefixLimit = Math.Max(3, maxChars - 3);
+        return ($"{ShortenBadge(firstLabel, prefixLimit)}等{outcomes.Count}", "multi");
     }
 
     private static string FormatMonsterBadge(EncounterPreview? enc)

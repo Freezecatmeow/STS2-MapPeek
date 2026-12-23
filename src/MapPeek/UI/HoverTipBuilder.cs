@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using Godot;
 using HarmonyLib;
+using MapPeek.Config;
 using MapPeek.Core;
 using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Map;
@@ -26,8 +27,9 @@ internal static class HoverTipBuilder
         return (HoverTip)boxed;
     }
 
-    public static IReadOnlyList<IHoverTip> BuildForNode(NodePreview preview, int actIndex, bool isMultiplayer)
+    public static IReadOnlyList<IHoverTip> BuildForNode(NodePreview preview, int actIndex, bool isMultiplayer, MapPeekConfig? config = null)
     {
+        MapPeekConfig cfg = config ?? MapPeekConfigManager.Current;
         string floorText = preview.PointType == MapPointType.Boss
             ? $"第 {actIndex + 1} 幕 · Boss"
             : preview.PointType == MapPointType.Ancient
@@ -62,12 +64,15 @@ internal static class HoverTipBuilder
         else
         {
             int shown = 0;
-            const int maxShown = 5;
+            int maxShown = Math.Clamp(cfg.MaxTooltipBranches, MapPeekConfig.TooltipBranchesMin, MapPeekConfig.TooltipBranchesMax);
+            string queueHint = cfg.EnableHotkeys && HotkeyMatcher.TryParse(cfg.ToggleQueuePanelHotkey, out _)
+                ? $"可按 {cfg.ToggleQueuePanelHotkey.Trim()} 查看本幕队列"
+                : "可点击「本幕队列」查看详情";
             foreach (NodeOutcome outcome in preview.Outcomes)
             {
                 if (shown >= maxShown)
                 {
-                    sb.AppendLine($"[color=#9AA0A6]…另有 {preview.Outcomes.Count - shown} 种分支结果，可按 F9 查看本幕队列[/color]");
+                    sb.AppendLine($"[color=#9AA0A6]…另有 {preview.Outcomes.Count - shown} 种分支结果，{queueHint}[/color]");
                     break;
                 }
 
@@ -77,7 +82,7 @@ internal static class HoverTipBuilder
                     sb.AppendLine(FormatBranchHeader(preview.PointType, outcome, shown + 1));
                 }
 
-                AppendOutcomeDetails(sb, outcome, isMultiplayer);
+                AppendOutcomeDetails(sb, outcome, isMultiplayer, cfg.ShowMonsterDetailsInTooltip);
                 shown++;
             }
         }
@@ -100,7 +105,7 @@ internal static class HoverTipBuilder
         return $"[color=#B8C4D4]方案 {index}[/color]";
     }
 
-    private static void AppendOutcomeDetails(StringBuilder sb, NodeOutcome outcome, bool isMultiplayer)
+    private static void AppendOutcomeDetails(StringBuilder sb, NodeOutcome outcome, bool isMultiplayer, bool showMonsterDetails)
     {
         switch (outcome.ResolvedRoomType)
         {
@@ -120,7 +125,7 @@ internal static class HoverTipBuilder
                 {
                     string weakTag = outcome.Encounter.IsWeak ? " [color=#9AA0A6](前期弱怪池)[/color]" : "";
                     sb.AppendLine($"遭遇名称：[color=#FFD76A]{outcome.Encounter.Title}[/color]{weakTag}");
-                    if (outcome.Encounter.Monsters.Count > 0)
+                    if (showMonsterDetails && outcome.Encounter.Monsters.Count > 0)
                     {
                         sb.AppendLine(outcome.Encounter.IsFallbackAllPossible ? "可能怪物：" : "怪物组成：");
                         foreach (MonsterGroupEntry m in outcome.Encounter.Monsters)
@@ -145,10 +150,13 @@ internal static class HoverTipBuilder
                     if (outcome.Event.CombatEncounter != null)
                     {
                         sb.AppendLine($"附带战斗：[color=#FF9E64]{outcome.Event.CombatEncounter.Title}[/color]");
-                        foreach (MonsterGroupEntry m in outcome.Event.CombatEncounter.Monsters)
+                        if (showMonsterDetails)
                         {
-                            string qty = m.Count > 1 ? $" × {m.Count}" : "";
-                            sb.AppendLine($"  • {m.Name}{qty}");
+                            foreach (MonsterGroupEntry m in outcome.Event.CombatEncounter.Monsters)
+                            {
+                                string qty = m.Count > 1 ? $" × {m.Count}" : "";
+                                sb.AppendLine($"  • {m.Name}{qty}");
+                            }
                         }
                     }
                 }

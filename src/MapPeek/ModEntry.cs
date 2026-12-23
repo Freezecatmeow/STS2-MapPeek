@@ -1,5 +1,7 @@
 using System.Reflection;
 using HarmonyLib;
+using MapPeek.Config;
+using MapPeek.UI;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 
@@ -16,8 +18,12 @@ public static class ModEntry
         if (_harmony != null)
             return;
 
+        MapPeekConfigManager.Initialize();
+        MapOverlayManager.InitializeFromConfig();
+        MapPeekSettingsMenu.Register();
+
         _harmony = new Harmony(HarmonyId);
         _harmony.PatchAll(Assembly.GetExecutingAssembly());
-        Log.Info("[MapPeek] Initialized successfully (read-only UI mode, affects_gameplay=false).");
+        Log.Info("[MapPeek] Initialized successfully (read-only UI mode, RitsuLib settings integrated, affects_gameplay=false).");
     }
 }

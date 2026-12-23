@@ -1,8 +1,10 @@
 using Godot;
 using HarmonyLib;
+using MapPeek.Config;
 using MapPeek.UI;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Nodes.HoverTips;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 
 namespace MapPeek.Patches;
@@ -27,6 +29,48 @@ internal static class MapScreenPatches
         catch (Exception ex)
         {
             Log.Error($"[MapPeek] NMapPoint.OnFocus patch error: {ex}");
+        }
+    }
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(NMapPoint), "OnUnfocus")]
+    private static void NMapPoint_OnUnfocus_Postfix(NMapPoint __instance)
+    {
+        try
+        {
+            MapOverlayManager.OnPointUnfocused(__instance);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[MapPeek] NMapPoint.OnUnfocus patch error: {ex}");
+        }
+    }
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(NHoverTipSet), nameof(NHoverTipSet.Remove))]
+    private static void NHoverTipSet_Remove_Postfix(Control owner)
+    {
+        try
+        {
+            MapOverlayManager.OnHoverTipCleared(owner);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[MapPeek] NHoverTipSet.Remove patch error: {ex}");
+        }
+    }
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(NHoverTipSet), nameof(NHoverTipSet.Clear))]
+    private static void NHoverTipSet_Clear_Postfix()
+    {
+        try
+        {
+            MapOverlayManager.OnHoverTipCleared(null);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[MapPeek] NHoverTipSet.Clear patch error: {ex}");
         }
     }
 
@@ -109,11 +153,15 @@ internal static class MapScreenPatches
             if (!__instance.IsOpen || !__instance.IsVisibleInTree())
                 return;
 
+            MapPeekConfig cfg = MapPeekConfigManager.Current;
+            if (!cfg.Enabled || !cfg.EnableHotkeys)
+                return;
+
             if (inputEvent is InputEventKey { Pressed: true, Echo: false } keyEvent)
             {
-                if (keyEvent.Keycode == Key.F8)
+                if (HotkeyMatcher.Matches(keyEvent, cfg.CycleModeHotkey))
                     MapOverlayManager.CycleDisplayMode();
-                else if (keyEvent.Keycode == Key.F9)
+                else if (HotkeyMatcher.Matches(keyEvent, cfg.ToggleQueuePanelHotkey))
                     MapOverlayManager.ToggleQueuePanel();
             }
         }

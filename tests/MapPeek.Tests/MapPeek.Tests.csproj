@@ -8,7 +8,11 @@
     <PlatformTarget>x64</PlatformTarget>
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">d:\steam1\steamapps\common\Slay the Spire 2</Sts2GameDir>
     <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(Sts2GameDir)\data_sts2_windows_x86_64</Sts2DataDir>
+    <RitsuLibDir Condition="'$(RitsuLibDir)' == ''">$(Sts2GameDir)\..\..\workshop\content\2868840\3747602295</RitsuLibDir>
+    <RitsuLibReferenceTarget Condition="'$(RitsuLibReferenceTarget)' == ''">0.114.0</RitsuLibReferenceTarget>
   </PropertyGroup>
+
+  <Import Project="$(RitsuLibDir)\RitsuLib.References.props" Condition="Exists('$(RitsuLibDir)\RitsuLib.References.props')" />
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MapPeek\MapPeek.csproj" />
